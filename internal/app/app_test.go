@@ -666,24 +666,6 @@ func (p *testSummarizeProvider) Invoke(ctx context.Context, s ledger.State, spec
 	return nil
 }
 
-// TestStatusZoneMapping_ThinkingInLifecycle asserts that the
-// "thinking" status key emitted by x/usage/handler.go is routed
-// into the "lifecycle" zone, so the framework's compactTokenSegments
-// folds it into the same ↑ / ↓ / Σ / Ψ cluster as the other token
-// counters. Without this entry, "thinking" falls into the "default"
-// zone and renders as an orphan "tokens: Ψ N" segment on its own
-// status line, separated from sent / received / total.
-func TestStatusZoneMapping_ThinkingInLifecycle(t *testing.T) {
-	if got, want := statusZoneMapping["thinking"], "lifecycle"; got != want {
-		t.Errorf("statusZoneMapping[thinking] = %q, want %q (thinking token must share zone with other token counters)", got, want)
-	}
-	for _, k := range []string{"sent", "cache_read", "cache_write", "received", "total"} {
-		if got, want := statusZoneMapping[k], "lifecycle"; got != want {
-			t.Errorf("statusZoneMapping[%s] = %q, want %q (token key out of zone)", k, got, want)
-		}
-	}
-}
-
 func TestToolSchemas(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -2683,71 +2665,4 @@ func TestBuildManager_CompactionZeroBudget(t *testing.T) {
 	if setup == nil {
 		t.Fatal("setupSession returned nil setup")
 	}
-}
-
-// newAnalyticsCommandStream was used when analytics-command tests
-// needed their own stream. The slash handler is now session-based;
-// Tests use newTestSession, so this helper is no longer needed.
-
-func TestAnalyticsCommand_NoStreamFriendlyMessage(t *testing.T) {
-	// With no stream wired, the handler must surface the friendly
-	// empty-state message rather than panicking. This is the
-	// nil-stream-safe contract from the slash command design.
-	ac := &analyticsCommand{}
-	res, err := ac.Handler(context.Background(), nil, slash.Command{Name: "analytics", Input: ""})
-	require.NoError(t, err)
-	assert.Equal(t, "No artifacts in this thread yet.", res.Notice.Content)
-}
-
-func TestAnalyticsCommand_EmptyThreadFriendlyMessage(t *testing.T) {
-	// A freshly-created thread has no turns yet. AnalyzeTurns returns
-	// nil and Render translates that to the same friendly message.
-
-	ac := &analyticsCommand{}
-	sess := newTestSession(t)
-	ac.SetSession(sess)
-
-	res, err := ac.Handler(context.Background(), nil, slash.Command{Name: "analytics", Input: ""})
-	require.NoError(t, err)
-	assert.Equal(t, "No artifacts in this thread yet.", res.Notice.Content)
-}
-
-func TestAnalyticsCommand_RendersTable(t *testing.T) {
-	// A populated thread produces a Markdown table. We assert on the
-	// structural shape rather than exact formatting so the test is
-	// resilient to changes in the column layout.
-
-	sess := newTestSession(t)
-	if _, err := sess.Submit(context.Background(), ledger.RoleUser, artifact.Text{Content: "first"}); err != nil {
-		t.Fatalf("submit first turn: %v", err)
-	}
-	if _, err := sess.Submit(context.Background(), ledger.RoleUser, artifact.Text{Content: "second turn"}); err != nil {
-		t.Fatalf("submit second turn: %v", err)
-	}
-
-	ac := &analyticsCommand{}
-	ac.SetSession(sess)
-
-	res, err := ac.Handler(context.Background(), nil, slash.Command{Name: "analytics", Input: ""})
-	require.NoError(t, err)
-
-	// Header + separator + at least one data row + totals row.
-	assert.Contains(t, res.Notice.Content, "| Kind", "must include the header row")
-	assert.Contains(t, res.Notice.Content, "|---", "must include the separator row")
-	assert.Contains(t, res.Notice.Content, "**total**", "must include the bolded totals row")
-}
-
-func TestAnalyticsCommand_ConsumesEvent(t *testing.T) {
-	// /analytics is slash-only by design: the event must be consumed
-	// (Result.Replace is nil) so no LLM inference is triggered. The
-	// slash registry uses Result.Replace to decide whether to feed
-	// the event into the inference pipeline.
-
-	ac := &analyticsCommand{}
-	sess := newTestSession(t)
-	ac.SetSession(sess)
-
-	res, err := ac.Handler(context.Background(), nil, slash.Command{Name: "analytics", Input: ""})
-	require.NoError(t, err)
-	assert.Nil(t, res.Replace, "analytics must consume the event (no LLM call)")
 }

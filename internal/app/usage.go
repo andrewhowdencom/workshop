@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/andrewhowdencom/ore/artifact"
@@ -68,41 +70,100 @@ func attemptObserver(name string) provider.AttemptObserver {
 	}
 }
 
+const tokenUsageStatusKey = "workshop.token_usage"
+
+// Serialize the snapshot and metadata update so concurrent completions can't
+// replace a newer status with an older one. One property keeps both halves of
+// the TUI display in sync and in the highest-priority status zone.
+var usageStatusMu sync.Mutex
+
 func publishUsage(sess *session.Session, journal *threadusage.Ledger) {
-	summary := journal.Summary()
-	latest := summary.LatestConversation
-	for key, count := range map[string]*int{
-		"sent": latest.InputTokens, "received": latest.OutputTokens,
-		"cache_read": latest.CacheReadInputTokens, "cache_write": latest.CacheWriteInputTokens,
-		"thinking": latest.ReasoningOutputTokens,
-	} {
-		value := ""
-		if count != nil {
-			value = strconv.Itoa(*count)
-		}
-		setUsageMetadata(sess, key, value)
-	}
-	// Keep the existing status keys with a qualified subtotal. Detailed
-	// breakdowns are left to #151. Raw legacy totals are never mixed in.
-	known := summary.Input.Reports + summary.Output.Reports
-	var total string
-	if known > 0 {
-		total = strconv.FormatUint(summary.Input.Tokens+summary.Output.Tokens, 10)
-	}
-	if summary.LegacyHistory || summary.WriteFailed || known != 2*(summary.Attempts+summary.LegacyReports) {
-		if total == "" {
-			total = "unknown"
-		}
-		total += " (partial)"
-	}
-	setUsageMetadata(sess, "total", total)
-	if summary.LegacyReportedTotal.Reports > 0 {
-		setUsageMetadata(sess, "legacy reported", strconv.FormatUint(summary.LegacyReportedTotal.Tokens, 10))
+	usageStatusMu.Lock()
+	defer usageStatusMu.Unlock()
+	value := tokenUsageStatus(journal.Summary())
+	if old, _ := sess.GetMetadata(tokenUsageStatusKey); old != value {
+		sess.SetMetadata(tokenUsageStatusKey, value)
 	}
 }
 
-func setUsageMetadata(sess *session.Session, key, value string) {
-	if old, _ := sess.GetMetadata(key); old != value {
-		sess.SetMetadata(key, value)
+func tokenUsageStatus(s threadusage.Summary) string {
+	if s.Attempts == 0 && !hasCoverageGap(s) {
+		return ""
 	}
+	latest := ""
+	if s.HasConversation {
+		u := s.LatestConversation
+		latest = "↑ " + requestCount(u.InputTokens).compact() + " · ↓ " + requestCount(u.OutputTokens).compact() + " │ "
+	}
+	return latest + "Σ " + inputOutput(s).compact() + " · Σ↻ " + threadCount(s, s.CacheRead).compact()
+}
+
+// A known zero needs a report, except for a ledger with no attempts and no
+// history gaps. Known subtotals are partial when any expected report is missing.
+type displayedCount struct {
+	tokens           uint64
+	unknown, partial bool
+}
+
+func observedCount(c threadusage.Count, expected int, gap bool) displayedCount {
+	partial := gap || c.Reports < expected
+	return displayedCount{tokens: c.Tokens, unknown: partial && c.Reports == 0, partial: partial}
+}
+
+func hasCoverageGap(s threadusage.Summary) bool {
+	return s.LegacyHistory || s.WriteFailed
+}
+
+func threadCount(s threadusage.Summary, c threadusage.Count) displayedCount {
+	return observedCount(c, s.Attempts+s.LegacyReports, hasCoverageGap(s))
+}
+
+func inputOutput(s threadusage.Summary) displayedCount {
+	return observedCount(threadusage.Count{
+		Tokens:  s.Input.Tokens + s.Output.Tokens,
+		Reports: s.Input.Reports + s.Output.Reports,
+	}, 2*(s.Attempts+s.LegacyReports), hasCoverageGap(s))
+}
+
+func requestCount(v *int) displayedCount {
+	if v == nil || *v < 0 {
+		return displayedCount{unknown: true}
+	}
+	return displayedCount{tokens: uint64(*v)}
+}
+
+func (c displayedCount) exact() string {
+	if c.unknown {
+		return "unknown"
+	}
+	n := strconv.FormatUint(c.tokens, 10)
+	if c.partial {
+		return n + " (partial)"
+	}
+	return n
+}
+
+func (c displayedCount) compact() string {
+	if c.unknown {
+		return "?"
+	}
+	n := compactTokens(c.tokens)
+	if c.partial {
+		return n + "*"
+	}
+	return n
+}
+
+func compactTokens(n uint64) string {
+	if n < 1000 {
+		return strconv.FormatUint(n, 10)
+	}
+	v := float64(n)
+	for _, unit := range []string{"K", "M", "B", "T", "Q", "E"} {
+		v /= 1000
+		if v < 999.95 {
+			return strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), ".0") + unit
+		}
+	}
+	return strconv.FormatUint(n, 10)
 }

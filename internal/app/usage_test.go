@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -92,6 +93,7 @@ func TestThreadUsage_ConversationRetrySubagentAndCompaction(t *testing.T) {
 	require.Equal(t, 4, journal.Summary().Attempts)
 	require.Equal(t, threadusage.Count{Tokens: 80, Reports: 3}, journal.Summary().CacheRead)
 	require.Equal(t, new(0), journal.Summary().LatestConversation.CacheReadInputTokens)
+	require.Equal(t, "↑ 120 · ↓ 12 │ Σ 264* · Σ↻ 80*", metadataValue(sess, tokenUsageStatusKey))
 
 	journaler := newThreadJournaler(setup.repo, sess.ID(), nil)
 	require.NoError(t, journaler.Persist(ctx, sess.Thread()))
@@ -103,6 +105,7 @@ func TestThreadUsage_ConversationRetrySubagentAndCompaction(t *testing.T) {
 	require.Contains(t, result.Notice.Content, "truncated")
 	require.Len(t, sess.Turns(), before)
 	require.Equal(t, 5, journal.Summary().Attempts)
+	require.Equal(t, "↑ 120 · ↓ 12 │ Σ 319* · Σ↻ 80*", metadataValue(sess, tokenUsageStatusKey))
 	_, err = cc.Handler(ctx, sess.Emitter(), slash.Command{})
 	require.NoError(t, err)
 	require.Len(t, sess.Turns(), 1)
@@ -116,7 +119,14 @@ func TestThreadUsage_ConversationRetrySubagentAndCompaction(t *testing.T) {
 	require.Equal(t, threadusage.Count{Tokens: 33, Reports: 5}, got.Output)
 	require.Equal(t, threadusage.Count{Tokens: 80, Reports: 5}, got.CacheRead)
 	require.Zero(t, got.CacheWrite.Reports)
-	require.Equal(t, "363 (partial)", metadataValue(sess, "total"))
+	require.Equal(t, "↑ 120 · ↓ 12 │ Σ 363* · Σ↻ 80*", metadataValue(sess, tokenUsageStatusKey))
+	content := runAnalytics(t, setup.slashReg, sess)
+	require.Contains(t, content, "| **Thread total** | 6 | 330 (partial) | 33 (partial) | 80 (partial) | unknown |")
+	require.Contains(t, content, "| Conversation | chat | chat-model | 3 | 220 (partial) | 22 (partial) | 80 (partial) | unknown |")
+	require.Contains(t, content, "| Compaction | summary | summary-model | 2 | 90 | 9 | 0 | unknown |")
+	require.Contains(t, content, "| Subagent | chat | chat-model | 1 | 20 | 2 | 0 | unknown |")
+	require.Contains(t, content, "**Latest conversation request:** cache reads: 0; cache writes: unknown.")
+	require.Contains(t, content, "1 of 6 recorded attempts reported no usage.")
 	seen := map[threadusage.Source]int{}
 	for _, record := range journal.Records() {
 		seen[record.Source]++
@@ -148,15 +158,19 @@ func TestThreadUsage_ConversationRetrySubagentAndCompaction(t *testing.T) {
 	require.Equal(t, got, restored.Summary())
 	require.Equal(t, journal.Records(), restored.Records())
 	publishUsage(attached, restored)
-	require.Equal(t, "363 (partial)", metadataValue(attached, "total"))
-	require.Equal(t, "0", metadataValue(attached, "cache_read"))
+	require.Equal(t, metadataValue(sess, tokenUsageStatusKey), metadataValue(attached, tokenUsageStatusKey))
+	expectedUsage, _, _ := strings.Cut(content, "\n\n### Artifact breakdown")
+	restoredUsage, _, _ := strings.Cut(runAnalytics(t, resumed.slashReg, attached), "\n\n### Artifact breakdown")
+	require.Equal(t, expectedUsage, restoredUsage)
+	require.Equal(t, int32(4), chatCalls.Load(), "/analytics must not call the model")
+	require.Equal(t, int32(2), compactCalls.Load())
 	ag, err = resumed.factory.Build(attached)
 	require.NoError(t, err)
 	_, err = attached.Submit(ctx, ledger.RoleUser, artifact.Text{Content: "continue"})
 	require.NoError(t, err)
 	_, err = ag.Run(ctx, attached.Thread())
 	require.NoError(t, err)
-	require.Equal(t, "495 (partial)", metadataValue(attached, "total"))
+	require.Equal(t, "↑ 120 · ↓ 12 │ Σ 495* · Σ↻ 80*", metadataValue(attached, tokenUsageStatusKey))
 	require.Equal(t, 7, restored.Summary().Attempts)
 }
 
@@ -201,6 +215,9 @@ func TestThreadUsage_FailedStreamRestoresWithoutTranscript(t *testing.T) {
 	require.Equal(t, threadusage.Count{Tokens: 42, Reports: 1}, journal.Summary().Input)
 	require.Equal(t, threadusage.Count{Tokens: 0, Reports: 1}, journal.Summary().Output)
 	require.Zero(t, journal.Summary().MissingUsage)
+	publishUsage(attached, journal)
+	require.Equal(t, "↑ 42 · ↓ 0 │ Σ 42 · Σ↻ ?", metadataValue(attached, tokenUsageStatusKey))
+	require.Contains(t, runAnalytics(t, resumed.slashReg, attached), "| Conversation | primary | chat-model | 1 | 42 | 0 | unknown | unknown |")
 }
 
 func metadataValue(sess metadataReader, key string) string {
