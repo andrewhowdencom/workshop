@@ -19,10 +19,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCodexCompatibilityProviderOmitsUnsupportedRequestFields(t *testing.T) {
-	var request map[string]any
+func TestCodexCompatibilityProviderRequest(t *testing.T) {
+	const sessionID = "thread-123"
+	type capturedRequest struct {
+		sessionHeader string
+		body          map[string]any
+	}
+	requests := make(chan capturedRequest, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		requests <- capturedRequest{sessionHeader: r.Header.Get("session-id"), body: body}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
 	}))
@@ -42,6 +52,12 @@ func TestCodexCompatibilityProviderOmitsUnsupportedRequestFields(t *testing.T) {
 	require.NoError(t, err)
 	p := &codexCompatibilityProvider{inner: inner}
 
+	cfg := &config{
+		defaultProviderName: "codex",
+		providers:           map[string]ProviderConfig{"codex": {Kind: "codex"}},
+	}
+	opts := append(buildInvokeOptions(cfg, nil, sessionID), provider.WithMaxTokens(50_000))
+
 	temperature, topP, frequencyPenalty, presencePenalty := 0.7, 0.8, 0.2, 0.3
 	topK, seed := 40, int64(42)
 	err = p.Invoke(context.Background(), ledger.NewThread(), models.Spec{
@@ -54,9 +70,13 @@ func TestCodexCompatibilityProviderOmitsUnsupportedRequestFields(t *testing.T) {
 		StopSequences:    []string{"stop"},
 		FrequencyPenalty: &frequencyPenalty,
 		PresencePenalty:  &presencePenalty,
-	}, make(chan artifact.Artifact, 4), provider.WithMaxTokens(50_000))
+	}, make(chan artifact.Artifact, 4), opts...)
 	require.NoError(t, err)
 
+	captured := <-requests
+	request := captured.body
+	assert.Equal(t, sessionID, captured.sessionHeader)
+	assert.Equal(t, sessionID, request["prompt_cache_key"])
 	assert.Equal(t, "gpt-test", request["model"])
 	assert.Equal(t, true, request["stream"])
 	assert.Equal(t, false, request["store"])

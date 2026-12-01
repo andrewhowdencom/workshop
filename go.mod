@@ -11,7 +11,7 @@ require (
 	github.com/andrewhowdencom/ore/x/conduit/stdio v0.2.9
 	github.com/andrewhowdencom/ore/x/conduit/tui v0.12.15
 	github.com/andrewhowdencom/ore/x/export v1.0.1
-	github.com/andrewhowdencom/ore/x/provider/codex v0.1.2
+	github.com/andrewhowdencom/ore/x/provider/codex v0.1.3
 	github.com/andrewhowdencom/ore/x/provider/openai v0.6.8
 	github.com/andrewhowdencom/ore/x/subagent v0.3.1
 	github.com/andrewhowdencom/ore/x/telemetry v0.1.6
@@ -36,7 +36,7 @@ require (
 
 require (
 	github.com/andrewhowdencom/ore/x/wire/openai/chatcompletions v0.1.2 // indirect
-	github.com/andrewhowdencom/ore/x/wire/openai/responses v0.1.2 // indirect
+	github.com/andrewhowdencom/ore/x/wire/openai/responses v0.1.3 // indirect
 )
 
 require (
