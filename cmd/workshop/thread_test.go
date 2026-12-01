@@ -14,6 +14,7 @@ import (
 
 	"github.com/andrewhowdencom/ore/artifact"
 	"github.com/andrewhowdencom/ore/ledger"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
@@ -66,7 +67,7 @@ func seedThreadAt(t *testing.T, repo ledger.Repository, id string, lastAt time.T
 
 // TestThreadList_EmptyStoreDir_FallsBackToDefault is intentionally
 // NOT a test. An earlier version asserted the command runs without
-// error when repo.dir is empty, but that depended on the default
+// error when store.dir is empty, but that depended on the default
 // XDG data directory being clean. On machines with prior workshop
 // sessions, that directory can contain thread files that the JSON
 // repo cannot parse, and the resulting panic (in junk's
@@ -75,7 +76,7 @@ func seedThreadAt(t *testing.T, repo ledger.Repository, id string, lastAt time.T
 //
 // The fallback itself is a one-line `if storeDir == ""` in
 // runThreadList; it is exercised by every other test that calls
-// RunE without setting repo.dir, and it does not justify the
+// RunE without setting store.dir, and it does not justify the
 // fragility of reading the real XDG path. If we ever need explicit
 // coverage, the right shape is to set XDG_DATA_HOME to a temp dir
 // for the duration of the test.
@@ -128,8 +129,7 @@ func TestThreadList_WithStore(t *testing.T) {
 // with controlled timestamps; the test verifies the rendered output
 // lists them from most-recent to least-recent.
 func TestThreadList_Pagination_DefaultSort(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
@@ -167,8 +167,7 @@ tmpDir := t.TempDir()
 // fit in one page and asserts the limit is respected, with the
 // remaining threads reported via the --next hint line.
 func TestThreadList_Pagination_LimitHonored(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
 		t.Fatalf("create repo: %v", err)
@@ -213,8 +212,7 @@ tmpDir := t.TempDir()
 // and asserts --all renders every thread exactly once, with no hint
 // line.
 func TestThreadList_Pagination_AllWalksAllPages(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
 		t.Fatalf("create repo: %v", err)
@@ -248,8 +246,7 @@ tmpDir := t.TempDir()
 // returned in the hint line, when fed back into --cursor, continues
 // the listing from the next page.
 func TestThreadList_Pagination_CursorRoundTrip(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
 		t.Fatalf("create repo: %v", err)
@@ -301,8 +298,7 @@ tmpDir := t.TempDir()
 // TestThreadList_Pagination_InvalidCursor confirms that an
 // unparseable cursor produces an error mentioning "cursor".
 func TestThreadList_Pagination_InvalidCursor(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
 		t.Fatalf("create repo: %v", err)
@@ -323,8 +319,7 @@ tmpDir := t.TempDir()
 // clamped: limit=0 and limit=-5 yield 1 thread, limit=99999 yields
 // both threads (and no hint line, since both fit on one page).
 func TestThreadList_Pagination_LimitClamping(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
 		t.Fatalf("create repo: %v", err)
@@ -375,12 +370,11 @@ tmpDir := t.TempDir()
 // viper binding fix: the buggy silent ignore is replaced with a
 // loud cobra "unknown flag" error.
 func TestThreadList_RemovedDaysFlag(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
-	oldStoreDir := viper.GetString("repo.dir")
-	viper.Set("repo.dir", tmpDir)
-	t.Cleanup(func() { viper.Set("repo.dir", oldStoreDir) })
+	oldStoreDir := viper.GetString("store.dir")
+	viper.Set("store.dir", tmpDir)
+	t.Cleanup(func() { viper.Set("store.dir", oldStoreDir) })
 
 	// Reset the command's flags so prior test runs do not pollute
 	// the parse. cobra stores parsed state on the cmd; flags persist
@@ -404,41 +398,15 @@ tmpDir := t.TempDir()
 // viper with a deliberately wrong lookback and asserts that
 // `thread analytics --days 30` still honours 30.
 func TestThreadAnalytics_DaysFlagRegression(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
 		t.Fatalf("create repo: %v", err)
 	}
 
-	// Recent thread with a 5-byte text artifact.
-	recent := ledger.NewThread()
-	recent.Append(ledger.RoleUser, artifact.Text{Content: "x"})
-	recentID := "test-recent"
-	if err := repo.SaveTurn(context.Background(), recentID, lastTurn(recent)); err != nil { t.Fatalf("save: %v", err) }
-	if err != nil {
-		t.Fatalf("create recent thread: %v", err)
-	}
-	recent.Append(ledger.RoleUser, artifact.Text{Content: "fresh"})
-	if err := repo.SaveTurn(context.Background(), recentID, lastTurn(recent)); err != nil {
-		t.Fatalf("save recent turn: %v", err)
-	}
-
-	// Old thread (60 days ago) with a 5-byte text artifact. The shape
-	// must match junk/serialize.go (a {kind, data} envelope
-	// around the artifact body), otherwise JSONStore silently skips
-	// the file.
-	oldID := "00000000000000000000000000000001"
-	oldTime := time.Now().AddDate(0, 0, -60).Format(time.RFC3339)
-	oldJSON := fmt.Sprintf(
-		`{"id":"%s","created_at":"%s","updated_at":"%s","turns":[{"role":"user","artifacts":[{"kind":"text","data":{"kind":"text","content":"stale"}}],"timestamp":"%s"}]}`,
-		oldID, oldTime, oldTime, oldTime,
-	)
-	oldPath := filepath.Join(tmpDir, oldID+".json")
-	if err := os.WriteFile(oldPath, []byte(oldJSON), 0o644); err != nil {
-		t.Fatalf("write old thread file: %v", err)
-	}
+	saveAnalyticsFixture(t, repo, "test-recent", time.Now(), ledger.RoleUser, artifact.Text{Content: "fresh"})
+	saveAnalyticsFixture(t, repo, "test-old", time.Now().AddDate(0, 0, -60), ledger.RoleUser, artifact.Text{Content: "stale"})
 
 	// Simulate the buggy viper state: if viper.GetInt("days") were
 	// consulted, this 90 would win. With the fix, --days 30 from the
@@ -447,9 +415,9 @@ tmpDir := t.TempDir()
 	viper.Set("days", 90)
 	t.Cleanup(func() { viper.Set("days", oldViper) })
 
-	oldStoreDir := viper.GetString("repo.dir")
-	viper.Set("repo.dir", tmpDir)
-	t.Cleanup(func() { viper.Set("repo.dir", oldStoreDir) })
+	oldStoreDir := viper.GetString("store.dir")
+	viper.Set("store.dir", tmpDir)
+	t.Cleanup(func() { viper.Set("store.dir", oldStoreDir) })
 
 	// Capture stdout from RunE.
 	oldStdout := os.Stdout
@@ -464,7 +432,12 @@ tmpDir := t.TempDir()
 		closePipe(t, r)
 	})
 
-	runErr := threadAnalyticsCmd.RunE(threadAnalyticsCmd, []string{"--days", "30"})
+	cmd := &cobra.Command{}
+	cmd.Flags().Int("days", 7, "")
+	if err := cmd.ParseFlags([]string{"--days", "30"}); err != nil {
+		t.Fatal(err)
+	}
+	runErr := threadAnalyticsCmd.RunE(cmd, nil)
 
 	closePipe(t, w)
 	os.Stdout = oldStdout
@@ -492,8 +465,7 @@ tmpDir := t.TempDir()
 }
 
 func TestThreadExport_Success(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
@@ -504,7 +476,9 @@ tmpDir := t.TempDir()
 	thr := ledger.NewThread()
 	thr.Append(ledger.RoleUser, artifact.Text{Content: "x"})
 	lastT := lastTurn(thr)
-	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil { t.Fatalf("save: %v", err) }
+	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil {
+		t.Fatalf("save: %v", err)
+	}
 	if err != nil {
 		t.Fatalf("create thread: %v", err)
 	}
@@ -544,8 +518,7 @@ tmpDir := t.TempDir()
 }
 
 func TestThreadExport_NotFound(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
@@ -563,8 +536,7 @@ tmpDir := t.TempDir()
 }
 
 func TestThreadExport_FileOutput(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
@@ -575,7 +547,9 @@ tmpDir := t.TempDir()
 	thr := ledger.NewThread()
 	thr.Append(ledger.RoleUser, artifact.Text{Content: "x"})
 	lastT := lastTurn(thr)
-	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil { t.Fatalf("save: %v", err) }
+	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil {
+		t.Fatalf("save: %v", err)
+	}
 	if err != nil {
 		t.Fatalf("create thread: %v", err)
 	}
@@ -585,12 +559,12 @@ tmpDir := t.TempDir()
 
 	outputFile := filepath.Join(tmpDir, "output.txt")
 
-	oldStoreDir := viper.GetString("repo.dir")
+	oldStoreDir := viper.GetString("store.dir")
 	oldOutput := viper.GetString("output")
-	viper.Set("repo.dir", tmpDir)
+	viper.Set("store.dir", tmpDir)
 	viper.Set("output", outputFile)
 	t.Cleanup(func() {
-		viper.Set("repo.dir", oldStoreDir)
+		viper.Set("store.dir", oldStoreDir)
 		viper.Set("output", oldOutput)
 	})
 
@@ -609,8 +583,7 @@ tmpDir := t.TempDir()
 }
 
 func TestThreadExport_UnsupportedFormat(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
@@ -621,7 +594,9 @@ tmpDir := t.TempDir()
 	thr := ledger.NewThread()
 	thr.Append(ledger.RoleUser, artifact.Text{Content: "x"})
 	lastT := lastTurn(thr)
-	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil { t.Fatalf("save: %v", err) }
+	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil {
+		t.Fatalf("save: %v", err)
+	}
 	if err != nil {
 		t.Fatalf("create thread: %v", err)
 	}
@@ -660,8 +635,7 @@ func TestThreadExport_FileCreationError(t *testing.T) {
 		t.Skip("skipping permission test when running as root")
 	}
 
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
@@ -672,7 +646,9 @@ tmpDir := t.TempDir()
 	thr := ledger.NewThread()
 	thr.Append(ledger.RoleUser, artifact.Text{Content: "x"})
 	lastT := lastTurn(thr)
-	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil { t.Fatalf("save: %v", err) }
+	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil {
+		t.Fatalf("save: %v", err)
+	}
 	if err != nil {
 		t.Fatalf("create thread: %v", err)
 	}
@@ -688,12 +664,12 @@ tmpDir := t.TempDir()
 
 	outputFile := filepath.Join(readOnlyDir, "output.txt")
 
-	oldStoreDir := viper.GetString("repo.dir")
+	oldStoreDir := viper.GetString("store.dir")
 	oldOutput := viper.GetString("output")
-	viper.Set("repo.dir", tmpDir)
+	viper.Set("store.dir", tmpDir)
 	viper.Set("output", outputFile)
 	t.Cleanup(func() {
-		viper.Set("repo.dir", oldStoreDir)
+		viper.Set("store.dir", oldStoreDir)
 		viper.Set("output", oldOutput)
 	})
 
@@ -707,8 +683,7 @@ tmpDir := t.TempDir()
 }
 
 func TestThreadExport_Stdout(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
@@ -719,7 +694,9 @@ tmpDir := t.TempDir()
 	thr := ledger.NewThread()
 	thr.Append(ledger.RoleUser, artifact.Text{Content: "x"})
 	lastT := lastTurn(thr)
-	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil { t.Fatalf("save: %v", err) }
+	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil {
+		t.Fatalf("save: %v", err)
+	}
 	if err != nil {
 		t.Fatalf("create thread: %v", err)
 	}
@@ -740,12 +717,12 @@ tmpDir := t.TempDir()
 		closePipe(t, r)
 	})
 
-	oldStoreDir := viper.GetString("repo.dir")
+	oldStoreDir := viper.GetString("store.dir")
 	oldOutput := viper.GetString("output")
-	viper.Set("repo.dir", tmpDir)
+	viper.Set("store.dir", tmpDir)
 	viper.Set("output", "")
 	t.Cleanup(func() {
-		viper.Set("repo.dir", oldStoreDir)
+		viper.Set("store.dir", oldStoreDir)
 		viper.Set("output", oldOutput)
 	})
 
@@ -769,8 +746,7 @@ tmpDir := t.TempDir()
 }
 
 func TestThreadExport_FileOutput_Formats(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
@@ -781,7 +757,9 @@ tmpDir := t.TempDir()
 	thr := ledger.NewThread()
 	thr.Append(ledger.RoleUser, artifact.Text{Content: "x"})
 	lastT := lastTurn(thr)
-	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil { t.Fatalf("save: %v", err) }
+	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil {
+		t.Fatalf("save: %v", err)
+	}
 	if err != nil {
 		t.Fatalf("create thread: %v", err)
 	}
@@ -794,14 +772,14 @@ tmpDir := t.TempDir()
 		t.Run(format, func(t *testing.T) {
 			outputFile := filepath.Join(t.TempDir(), "output."+format)
 
-			oldStoreDir := viper.GetString("repo.dir")
+			oldStoreDir := viper.GetString("store.dir")
 			oldOutput := viper.GetString("output")
 			oldFormat := viper.GetString("format")
-			viper.Set("repo.dir", tmpDir)
+			viper.Set("store.dir", tmpDir)
 			viper.Set("output", outputFile)
 			viper.Set("format", format)
 			t.Cleanup(func() {
-				viper.Set("repo.dir", oldStoreDir)
+				viper.Set("store.dir", oldStoreDir)
 				viper.Set("output", oldOutput)
 				viper.Set("format", oldFormat)
 			})
@@ -830,42 +808,18 @@ tmpDir := t.TempDir()
 }
 
 func TestThreadAnalytics_StoreWide(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
 		t.Fatalf("create repo: %v", err)
 	}
 
-	// Thread 1: a single text turn.
-	thr1ID := "test-thr1"
-	thr1 := ledger.NewThread()
-	thr1.Append(ledger.RoleUser, artifact.Text{Content: "x"})
-	lastT1 := lastTurn(thr1)
-	if err := repo.SaveTurn(context.Background(), thr1ID, lastT1); err != nil { t.Fatalf("save: %v", err) }
-	if err != nil {
-		t.Fatalf("create thread 1: %v", err)
-	}
-	thr1.Append(ledger.RoleUser, artifact.Text{Content: "hi"})
-	if err := repo.SaveTurn(context.Background(), thr1ID, lastTurn(thr1)); err != nil {
-		t.Fatalf("save thread 1 turn: %v", err)
-	}
-
-	// Thread 2: a reasoning turn plus a tool call turn.
-	thr2 := ledger.NewThread()
-	if err != nil {
-		t.Fatalf("create thread 2: %v", err)
-	}
-	thr2.Append(ledger.RoleAssistant, artifact.Reasoning{Content: "think"})
-	thr2.Append(ledger.RoleAssistant, artifact.ToolCall{
-		ID:        "call-1",
-		Name:      "bash",
-		Arguments: `{"cmd":"ls"}`,
-	})
-	if err := repo.SaveTurn(context.Background(), "test-thr2", lastTurn(thr2)); err != nil {
-		t.Fatalf("save thread 2 turn: %v", err)
-	}
+	saveAnalyticsFixture(t, repo, "test-thr1", time.Now(), ledger.RoleUser, artifact.Text{Content: "hi"})
+	saveAnalyticsFixture(t, repo, "test-thr2", time.Now(), ledger.RoleAssistant,
+		artifact.Reasoning{Content: "think"},
+		artifact.ToolCall{ID: "call-1", Name: "bash", Arguments: `{"cmd":"ls"}`},
+	)
 
 	var buf bytes.Buffer
 	if err := runThreadAnalyticsWithStore(context.Background(), 30, "", repo, &buf); err != nil {
@@ -907,53 +861,15 @@ tmpDir := t.TempDir()
 }
 
 func TestThreadAnalytics_DaysFilter(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
 		t.Fatalf("create repo: %v", err)
 	}
 
-	// Recent thread with a text artifact.
-	recent := ledger.NewThread()
-	recent.Append(ledger.RoleUser, artifact.Text{Content: "x"})
-	recentID := "test-recent"
-	if err := repo.SaveTurn(context.Background(), recentID, lastTurn(recent)); err != nil { t.Fatalf("save: %v", err) }
-	if err != nil {
-		t.Fatalf("create recent thread: %v", err)
-	}
-	recent.Append(ledger.RoleUser, artifact.Text{Content: "fresh"})
-	if err := repo.SaveTurn(context.Background(), recentID, lastTurn(recent)); err != nil {
-		t.Fatalf("save recent turn: %v", err)
-	}
-
-	// Old thread written as raw JSON with a 60-day-old timestamp.
-	// The format must match the on-disk envelope shape produced by
-	// junk/serialize.go (a {kind, data} wrapper around the artifact
-	// body); otherwise the file is silently skipped the file.
-	//
-	// The turn also needs an `id` and the thread needs a matching
-	// `current_tip`: the tree-backed ledger in ore/junk walks from
-	// CurrentTip through ParentID, so a turn with no ID is unreachable
-	// and contributes nothing to analytics.
-	oldID := "00000000000000000000000000000001"
-	oldTurnID := "00000000000000000000000000000002"
-	oldTime := time.Now().AddDate(0, 0, -60).Format(time.RFC3339)
-	oldJSON := fmt.Sprintf(
-		`{"id":"%s","current_tip":"%s","created_at":"%s","updated_at":"%s","turns":[{"id":"%s","parent_id":"","role":"user","artifacts":[{"kind":"text","data":{"kind":"text","content":"stale"}}],"timestamp":"%s"}]}`,
-		oldID, oldTurnID, oldTime, oldTime, oldTurnID, oldTime,
-	)
-	oldPath := filepath.Join(tmpDir, oldID+".json")
-	if err := os.WriteFile(oldPath, []byte(oldJSON), 0o644); err != nil {
-		t.Fatalf("write old thread file: %v", err)
-	}
-
-	// Reload the repo so it picks up the manually written file.
-	repo, err = ledger.NewFileRepository(tmpDir)
-	if err != nil {
-		t.Fatalf("reload repo: %v", err)
-	}
+	saveAnalyticsFixture(t, repo, "test-recent", time.Now(), ledger.RoleUser, artifact.Text{Content: "fresh"})
+	saveAnalyticsFixture(t, repo, "test-old", time.Now().AddDate(0, 0, -60), ledger.RoleUser, artifact.Text{Content: "stale"})
 
 	// With days=30, only the recent thread contributes.
 	var buf bytes.Buffer
@@ -983,8 +899,7 @@ tmpDir := t.TempDir()
 }
 
 func TestThreadAnalytics_ThreadID(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
@@ -992,23 +907,10 @@ tmpDir := t.TempDir()
 	}
 
 	thrID := "test-thr"
-	thr := ledger.NewThread()
-	thr.Append(ledger.RoleUser, artifact.Text{Content: "x"})
-	lastT := lastTurn(thr)
-	if err := repo.SaveTurn(context.Background(), thrID, lastT); err != nil { t.Fatalf("save: %v", err) }
-	if err != nil {
-		t.Fatalf("create thread: %v", err)
-	}
-	thr.Append(ledger.RoleUser, artifact.Text{Content: "one"})
-	thr.Append(ledger.RoleUser, artifact.Text{Content: "two"})
-	thr.Append(ledger.RoleAssistant, artifact.ToolCall{
-		ID:        "call-1",
-		Name:      "bash",
-		Arguments: `{"cmd":"ls"}`,
-	})
-	if err := repo.SaveTurn(context.Background(), thrID, lastTurn(thr)); err != nil {
-		t.Fatalf("save thread: %v", err)
-	}
+	saveAnalyticsFixture(t, repo, thrID, time.Now(), ledger.RoleAssistant,
+		artifact.Text{Content: "one"}, artifact.Text{Content: "two"},
+		artifact.ToolCall{ID: "call-1", Name: "bash", Arguments: `{"cmd":"ls"}`},
+	)
 
 	var buf bytes.Buffer
 	if err := runThreadAnalyticsWithStore(context.Background(), 30, thrID, repo, &buf); err != nil {
@@ -1052,8 +954,7 @@ tmpDir := t.TempDir()
 }
 
 func TestThreadAnalytics_ThreadNotFound(t *testing.T) {
-tmpDir := t.TempDir()
-	t.Cleanup(func() { fmt.Println("DEBUG: tmpDir =", tmpDir); files, _ := os.ReadDir(tmpDir); for _, f := range files { fmt.Println("DEBUG: file", f.Name()) }; time.Sleep(100*time.Millisecond) })
+	tmpDir := t.TempDir()
 
 	repo, err := ledger.NewFileRepository(tmpDir)
 	if err != nil {
@@ -1067,5 +968,16 @@ tmpDir := t.TempDir()
 	}
 	if !strings.Contains(err.Error(), "thread not found") {
 		t.Errorf("error message missing 'thread not found': %v", err)
+	}
+}
+
+func saveAnalyticsFixture(t *testing.T, repo ledger.Repository, id string, at time.Time, role ledger.Role, artifacts ...artifact.Artifact) {
+	t.Helper()
+	turn := &ledger.Turn{ID: "turn", Role: role, Timestamp: at, Artifacts: artifacts}
+	if err := repo.SaveTurn(t.Context(), id, turn); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateThreadTip(t.Context(), id, turn.ID); err != nil {
+		t.Fatal(err)
 	}
 }

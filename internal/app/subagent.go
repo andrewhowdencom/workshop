@@ -10,10 +10,13 @@ package app
 // git_commit attribution) operates against the parent's session.
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/andrewhowdencom/ore/agent"
 	"github.com/andrewhowdencom/ore/cognitive"
+	"github.com/andrewhowdencom/ore/ledger"
+	"github.com/andrewhowdencom/ore/loop"
 	"github.com/andrewhowdencom/ore/models"
 	"github.com/andrewhowdencom/ore/provider"
 	"github.com/andrewhowdencom/ore/session"
@@ -117,7 +120,8 @@ func registerWorkshopTools(
 // (Tool, ToolFunc) pairs, and the same workshop sandbox as the parent.
 //
 // State isolation: agent.WithState is deliberately omitted so
-// x/subagent.AsTool can seed a fresh ledger.Thread per call.
+// x/subagent.AsTool can seed a fresh ledger.Thread per call. The pattern
+// binds the step to that private state once the tool starts it.
 //
 // providerKind mirrors cfg.providers[name].Kind (e.g., "anthropic" or
 // "openai"), selecting the per-provider WithTools invoke option. The
@@ -172,7 +176,7 @@ func buildSubagentTool(
 		return agent.New("subagent-"+sa.Name,
 			agent.WithProvider(prov),
 			agent.WithSpec(spec),
-			agent.WithPattern(&cognitive.ReAct{}),
+			agent.WithPattern(&subagentPattern{}),
 			agent.WithTransforms(sp),
 			agent.WithHandlers(xtool.NewHandler(subReg, xtool.WithTracer(tracer))),
 			agent.WithInvokeOptions(invokeOpts...),
@@ -181,4 +185,17 @@ func buildSubagentTool(
 	}
 
 	return osubagent.AsTool(factory, sa.Name, sa.Description)
+}
+
+// x/subagent owns the seed state. Bind the fresh agent's step to it before
+// ReAct starts so each emitted turn advances the private conversation.
+type subagentPattern struct{ cognitive.ReAct }
+
+func (p *subagentPattern) Run(ctx context.Context, state ledger.State) (ledger.State, error) {
+	step, ok := p.Step.(*loop.Step)
+	if !ok {
+		return state, fmt.Errorf("subagent requires a bindable step")
+	}
+	loop.WithState(state)(step)
+	return p.ReAct.Run(ctx, state)
 }
