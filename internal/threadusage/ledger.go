@@ -58,7 +58,16 @@ type Summary struct {
 	WriteFailed                                     bool // At least one observation could not be persisted in this process.
 	Input, Output, CacheRead, CacheWrite, Reasoning Count
 	LegacyReportedPrompt, LegacyReportedTotal       Count // Raw, not normalized; never add to Input or Output.
+	HasConversation                                 bool
 	LatestConversation                              artifact.Usage
+}
+
+func (s *Summary) addAttempt(u artifact.Usage) {
+	s.Attempts++
+	if u == (artifact.Usage{}) {
+		s.MissingUsage++
+	}
+	s.add(u)
 }
 
 func (s *Summary) add(u artifact.Usage) {
@@ -67,6 +76,19 @@ func (s *Summary) add(u artifact.Usage) {
 	s.CacheRead.add(u.CacheReadInputTokens)
 	s.CacheWrite.add(u.CacheWriteInputTokens)
 	s.Reasoning.add(u.ReasoningOutputTokens)
+}
+
+// CallGroup identifies observed usage without attributing legacy reports to
+// the current provider or model.
+type CallGroup struct {
+	Source          Source
+	Provider, Model string
+}
+
+// Report is a consistent snapshot of totals and their breakdown.
+type Report struct {
+	Total, Legacy Summary
+	Calls         map[CallGroup]Summary
 }
 
 // Store is the single-process owner of live ledgers, alongside Ore's single-
@@ -109,6 +131,13 @@ func (s *Store) HasAttempts(threadID string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// Lookup returns an already-open ledger without reading or writing disk.
+func (s *Store) Lookup(threadID string) *Ledger {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ledgers[threadID]
 }
 
 // Open replays the usage ledger, or snapshots attributable pre-observer usage
@@ -172,6 +201,7 @@ func (s *Store) open(dir, threadID string) (*Ledger, error) {
 		l.summary.LegacyReportedPrompt.add(report.RawPrompt)
 		l.summary.LegacyReportedTotal.add(report.RawTotal)
 	}
+	l.legacy = l.summary
 	for _, e := range entries {
 		id, ok := strings.CutPrefix(e.Name(), "attempt-")
 		if !ok {
@@ -201,6 +231,7 @@ type Ledger struct {
 	mu       sync.Mutex
 	records  map[string]Record
 	summary  Summary
+	legacy   Summary
 	latestAt time.Time
 	latestID string
 }
@@ -262,15 +293,11 @@ func validateRecord(r Record) error {
 
 func (l *Ledger) add(r Record) {
 	l.records[r.ID] = r
-	l.summary.Attempts++
-	u := r.Usage
-	if u == (artifact.Usage{}) {
-		l.summary.MissingUsage++
-	}
-	l.summary.add(u)
+	l.summary.addAttempt(r.Usage)
 	if r.Source == Conversation && (r.At.After(l.latestAt) || (r.At.Equal(l.latestAt) && r.ID > l.latestID)) {
 		l.latestAt, l.latestID = r.At, r.ID
-		l.summary.LatestConversation = u
+		l.summary.HasConversation = true
+		l.summary.LatestConversation = r.Usage
 	}
 }
 
@@ -279,6 +306,21 @@ func (l *Ledger) Summary() Summary {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.summary
+}
+
+// Report groups the deduplicated attempts under the same lock as the totals.
+// This work is only needed on demand, not on every status update.
+func (l *Ledger) Report() Report {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	report := Report{Total: l.summary, Legacy: l.legacy, Calls: make(map[CallGroup]Summary)}
+	for _, r := range l.records {
+		key := CallGroup{Source: r.Source, Provider: r.Provider, Model: r.Model}
+		group := report.Calls[key]
+		group.addAttempt(r.Usage)
+		report.Calls[key] = group
+	}
+	return report
 }
 
 // Records returns the observed attempts in completion order. Treat their

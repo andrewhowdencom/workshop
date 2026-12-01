@@ -176,9 +176,9 @@ message, the last tool definition, and the last user/assistant text
 content part. Durations not in Anthropic's enumerated vocabulary
 (e.g. `30m`) are forwarded verbatim via `time.Duration.String()` and
 will be rejected by the upstream API at request time. The field is
-silently ignored on OpenAI-compatible providers; cache hits are
-surfaced via the `cache_read` / `cache_write` segments in the TUI
-status bar when the upstream reports them.
+silently ignored on OpenAI-compatible providers. The TUI shows the thread's
+reported cache reads (`Σ↻`); `/analytics` shows reads and writes for the
+latest conversation request.
 
 ### OpenRouter (via the Anthropic Messages mirror)
 
@@ -502,12 +502,11 @@ provider is invoked. The auto-generated `/help` lists every bound command.
   across thread resume, and is reflected in the TUI's status bar
   immediately. The level is per-thread; different threads can run at
   different levels simultaneously.
-- `/analytics` — render a Markdown table summarising the current
-  thread's per-(Kind, Source) byte and count breakdown. The command
-  is read-only (no LLM call, no state mutation, not exposed as a
-  tool the model can call) and is scoped to the active thread. A
-  fresh thread returns the friendly empty-state message
-  `No artifacts in this thread yet.`
+- `/analytics` — show the active thread's exact model token counts, usage by
+  call type and provider/model, and the latest conversation request's cache
+  reads and writes, followed by the artifact breakdown. The command is
+  read-only and makes no model calls. See [thread token accounting](docs/thread-usage.md)
+  for the status bar symbols and how missing usage is shown.
 
 When running in TUI mode, the conversation history is automatically reloaded
 after compaction so the display reflects the newly compacted state.

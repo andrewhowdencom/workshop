@@ -38,7 +38,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
-	"github.com/andrewhowdencom/ore/x/analytics"
 	"github.com/andrewhowdencom/ore/x/compaction"
 	httpc "github.com/andrewhowdencom/ore/x/conduit/http"
 	stdioc "github.com/andrewhowdencom/ore/x/conduit/stdio"
@@ -249,12 +248,8 @@ func WithMeter(meter metric.Meter) Option {
 }
 
 // statusZoneMapping assigns each status-bar key to a semantic zone.
-// The "lifecycle" zone carries the active turn's counters (phase, title,
-// and token usage); "context" carries thread-level metadata; unmapped keys
-// fall into the "default" zone. Cache reads and writes are provider-reported
-// breakdowns and share the ↑ / ↻ / ⊕ / ↓ / Σ / Ψ cluster.
-//
-// Token keys are fed by the thread usage ledger.
+// Keep token usage in the highest-priority zone so the totals stay visible
+// when Ore wraps the status bar and drops lower-priority zones.
 var statusZoneMapping = map[string]string{
 	"phase":                   "lifecycle",
 	"title":                   "lifecycle",
@@ -264,13 +259,7 @@ var statusZoneMapping = map[string]string{
 	"workshop.thinking_level": "context",
 	"tui.pid":                 "context",
 	"model":                   "context",
-	"sent":                    "lifecycle",
-	"cache_read":              "lifecycle",
-	"cache_write":             "lifecycle",
-	"received":                "lifecycle",
-	"total":                   "lifecycle",
-	"legacy reported":         "lifecycle",
-	"thinking":                "lifecycle",
+	tokenUsageStatusKey:       "lifecycle",
 }
 
 // RunTUI initializes and starts the TUI application.
@@ -320,6 +309,7 @@ func RunTUI(ctx context.Context, opts ...Option) error {
 		tui.WithStatusZones(statusZoneMapping),
 		tui.WithStatusLabels(map[string]string{
 			"workshop.thinking_level": "thinking",
+			tokenUsageStatusKey:       "tokens",
 		}),
 	)
 	if err != nil {
@@ -709,51 +699,6 @@ func (c *compactCommand) SetSession(sess *session.Session) {
 	c.session = sess
 }
 
-// analyticsCommand handles the /analytics slash command for surfacing a
-// per-(Kind, Source) byte and count breakdown of the current thread's
-// artifacts. The handler is read-only: it never invokes the LLM, never
-// mutates state, and never appears as a tool the model can call.
-// /analytics is slash-only by design so the model cannot spend context
-// budget calling it.
-type analyticsCommand struct {
-	mu      sync.Mutex
-	session *session.Session
-}
-
-// Handler analyzes the current thread's turns and renders the result
-// as a Markdown table. When the active session is unset (e.g. the
-// command is invoked from a unit test without going through the
-// session pipeline), the friendly empty-state message is returned
-// rather than panicking. The event is consumed (no Result.Replace) so
-// no LLM inference is triggered.
-func (c *analyticsCommand) Handler(ctx context.Context, _ loop.Emitter, cmd slash.Command) (slash.Result, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.session == nil {
-		return slash.Result{
-			Notice: loop.Notice{
-				Content:  "No artifacts in this thread yet.",
-				Severity: loop.SeverityInfo,
-			},
-		}, nil
-	}
-	stats := analytics.AnalyzeTurns(c.session.Turns())
-	return slash.Result{
-		Notice: loop.Notice{
-			Content:  analytics.Render(stats),
-			Severity: loop.SeverityInfo,
-		},
-	}, nil
-}
-
-// SetSession updates the shared session reference. Called by the
-// tui engine factory on every Build call.
-func (c *analyticsCommand) SetSession(sess *session.Session) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.session = sess
-}
-
 // workshopSandbox is a FileSandbox that resolves relative paths against the
 // active git worktree stored in stream metadata. Absolute paths pass through
 // unchanged. It also provides WorkingDirectory for command execution defaults.
@@ -891,19 +836,16 @@ func setupSession(cfg *config) (*sessionSetup, error) {
 
 	defaultSpec := buildDefaultSpec(cfg.defaultProviderConfig())
 
-	// Slash command handlers. The thinking and analytics handlers read
-	// from session metadata; the compact handler
-	// additionally owns a compaction agent.
+	// Slash command handlers. The compact handler owns a compaction agent.
 	cc := &compactCommand{agent: ccAgent, notifier: cfg.compactionNotifier, usage: usage}
 	mc := &modelCommand{defaultModel: defaultSpec.Name}
 	tc := &thinkingCommand{}
-	ac := &analyticsCommand{}
 
 	slashReg := slash.NewRegistry()
 	slashReg.Bind("compact", "Compact conversation history", cc.Handler)
 	slashReg.Bind("model", "Set the model for this thread", mc.Handler)
 	slashReg.Bind("thinking", "Set the thinking level for this thread", tc.Handler)
-	slashReg.Bind("analytics", "Show per-(kind, source) byte and count breakdown for this thread", ac.Handler)
+	slashReg.Bind("analytics", "Show model token usage and artifact statistics for this thread", analyticsHandler(usage))
 	slashReg.Bind("name", "Set the conversation title", settitle.Slash())
 
 	// stepFactory: inject system prompt and guardrails as
@@ -1006,7 +948,7 @@ func setupSession(cfg *config) (*sessionSetup, error) {
 		}, nil
 	}
 
-	handlers := slashHandlers{cc, mc, tc, ac}
+	handlers := slashHandlers{cc, mc, tc}
 	factory := &tuiEngineFactory{
 		stepFactory: stepFactory,
 		prov:        prov,

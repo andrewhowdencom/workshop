@@ -7,6 +7,24 @@ with no counters is recorded without inventing a zero. This is not a bill or a
 measure of what remains in the provider cache. Commands run by tools that call
 providers on their own are outside the accounting boundary.
 
+## Reading usage in the TUI
+
+```text
+↑ 2.4K · ↓ 180 │ Σ 30.4K · Σ↻ 16K
+```
+
+`↑` and `↓` are the latest completed conversation request's input and output.
+`Σ` is the thread's input plus output; `Σ↻` is the thread's input served from
+cache. Cache writes never count as reads, and cache reads aren't added to `Σ`
+again. `*` marks a known subtotal with incomplete coverage; `?` means the
+count is unknown, not zero.
+
+Run `/analytics` to see exact totals, a breakdown by call type and configured
+provider/model, and the latest conversation request's reported cache reads
+and writes. It explains any reporting gaps above the artifact breakdown and
+makes no model calls. The usage views are restored on resume before the next
+request.
+
 ## Storage and coverage
 
 Back up `usage-v1/<thread-id>/` under `store.dir` alongside the transcript. The
@@ -47,8 +65,9 @@ not reliably identify the provider or model, legacy `prompt_tokens` and
 `total_tokens` are kept separately as **reported**, not normalized counts.
 Recoverable output/cache/reasoning counters contribute to their respective known
 subtotals. Older default-valued or omitted fields that cannot distinguish a
-reported zero remain unknown. The TUI qualifies its normalized subtotal and
-keeps any raw legacy subtotal separate.
+reported zero remain unknown. The TUI marks the affected totals as incomplete;
+`/analytics` shows raw legacy subtotals separately rather than mixing them into
+normalized counts.
 
 Follow-up reconciliation work tracked under [#154](https://github.com/andrewhowdencom/workshop/issues/154):
 
@@ -59,5 +78,4 @@ Follow-up reconciliation work tracked under [#154](https://github.com/andrewhowd
   only with verifiable overlap and preserved turn identities.
 
 Unrecorded requests, discarded history with no retained source, and unreported
-counters cannot be reconstructed. Expanded status and `/analytics` views are
-tracked separately in [#151](https://github.com/andrewhowdencom/workshop/issues/151).
+counters cannot be reconstructed.
