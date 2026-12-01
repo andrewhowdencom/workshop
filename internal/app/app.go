@@ -59,6 +59,7 @@ import (
 	"github.com/adrg/xdg"
 
 	"github.com/andrewhowdencom/workshop/internal/subagent"
+	"github.com/andrewhowdencom/workshop/internal/threadusage"
 )
 
 // ProviderConfig holds the user-supplied configuration for a concrete provider.
@@ -253,7 +254,7 @@ func WithMeter(meter metric.Meter) Option {
 // fall into the "default" zone. Cache reads and writes are provider-reported
 // breakdowns and share the ↑ / ↻ / ⊕ / ↓ / Σ / Ψ cluster.
 //
-// Keys listed here must match those emitted by x/usage/handler.go.
+// Token keys are fed by the thread usage ledger.
 var statusZoneMapping = map[string]string{
 	"phase":                   "lifecycle",
 	"title":                   "lifecycle",
@@ -268,6 +269,7 @@ var statusZoneMapping = map[string]string{
 	"cache_write":             "lifecycle",
 	"received":                "lifecycle",
 	"total":                   "lifecycle",
+	"legacy reported":         "lifecycle",
 	"thinking":                "lifecycle",
 }
 
@@ -297,6 +299,11 @@ func RunTUI(ctx context.Context, opts ...Option) error {
 		return fmt.Errorf("register session: %w", err)
 	}
 	setup.seedMetadata(sess)
+	journal, err := setup.usage.Open(sess.ID())
+	if err != nil {
+		return err
+	}
+	publishUsage(sess, journal)
 
 	// The TUI's cancel pathway flows through event-context
 	// propagation. We derive runCtx from the parent signal-derived
@@ -351,7 +358,7 @@ func RunHTTP(ctx context.Context, opts ...Option) error {
 	// conduit consumes a Backend interface; sessionBackend
 	// adapts the registry/repo/engine onto that surface.
 	httpConduit, err := httpc.New(
-		newSessionBackend(setup.registry, setup.repo, setup.engine),
+		newSessionBackend(setup.registry, setup.repo, setup.engine, setup.usage),
 		httpc.WithUI(),
 		httpc.WithName("workshop"),
 		httpc.WithAddr(cfg.httpAddr),
@@ -361,7 +368,11 @@ func RunHTTP(ctx context.Context, opts ...Option) error {
 		return fmt.Errorf("create HTTP conduit: %w", err)
 	}
 
-	return httpConduit.Start(ctx)
+	defer setup.factory.Close()
+	startErr := httpConduit.Start(ctx)
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return errors.Join(startErr, setup.engine.Close(closeCtx))
 }
 
 // RunStdio initializes and starts the stdio single-shot application.
@@ -603,6 +614,7 @@ type compactCommand struct {
 	session  *session.Session
 	agent    *agent.Agent
 	notifier *compactionNotifier
+	usage    *threadusage.Store
 }
 
 // Handler forces an immediate compaction of the active thread's state.
@@ -630,6 +642,13 @@ func (c *compactCommand) Handler(ctx context.Context, _ loop.Emitter, cmd slash.
 	turns := c.session.Turns()
 	if len(turns) == 0 {
 		return slash.Result{}, fmt.Errorf("no turns to compact")
+	}
+	if c.usage != nil {
+		journal, err := c.usage.Open(c.session.ID())
+		if err != nil {
+			return slash.Result{}, err
+		}
+		ctx = context.WithValue(ctx, usageOwnerKey{}, usageOwner{c.session, journal, threadusage.Compaction})
 	}
 	turn, info, err := compaction.Summarize(ctx, c.agent, turns)
 	if err != nil {
@@ -773,8 +792,9 @@ func (s *workshopSandbox) WorkingDirectory() string {
 // spawns goroutines when Submit is called (so unused setups cost
 // essentially nothing).
 type sessionSetup struct {
-	cfg  *config
-	repo ledger.Repository
+	cfg   *config
+	repo  ledger.Repository
+	usage *threadusage.Store
 	// registry holds active *session.Session values for the lifetime
 	// of the process. Conduits register the session they drive; the
 	// engine resolves it via Get on every Submit.
@@ -836,6 +856,8 @@ func setupSession(cfg *config) (*sessionSetup, error) {
 		return nil, fmt.Errorf("create ledger repo: %w", err)
 	}
 
+	usage := threadusage.NewStore(storeDir)
+
 	// Build the providers: validate every defined named provider,
 	// compile each one, and resolve the default (inference) name
 	// plus the compaction name (which falls back to the default
@@ -862,7 +884,7 @@ func setupSession(cfg *config) (*sessionSetup, error) {
 	}
 	ccAgent := agent.New(
 		"compactor",
-		agent.WithProvider(compactionProv),
+		agent.WithProvider(usageProvider{inner: compactionProv}),
 		agent.WithSpec(ccSpec),
 		agent.WithPattern(&cognitive.SingleShot{}),
 	)
@@ -872,7 +894,7 @@ func setupSession(cfg *config) (*sessionSetup, error) {
 	// Slash command handlers. The thinking and analytics handlers read
 	// from session metadata; the compact handler
 	// additionally owns a compaction agent.
-	cc := &compactCommand{agent: ccAgent, notifier: cfg.compactionNotifier}
+	cc := &compactCommand{agent: ccAgent, notifier: cfg.compactionNotifier, usage: usage}
 	mc := &modelCommand{defaultModel: defaultSpec.Name}
 	tc := &thinkingCommand{}
 	ac := &analyticsCommand{}
@@ -954,11 +976,16 @@ func setupSession(cfg *config) (*sessionSetup, error) {
 			parentFuncs[name] = p.Func
 		}
 
+		journal, err := usage.Open(sess.ID())
+		if err != nil {
+			return nil, err
+		}
+		subProv := usageProvider{inner: prov, owner: usageOwner{sess, journal, threadusage.Subagent}}
 		for _, sa := range subs {
 			if registered[sa.Name] {
 				return nil, fmt.Errorf("subagent %q collides with already-registered tool", sa.Name)
 			}
-			saTool, saFn := buildSubagentTool(sa, prov, defaultSpec,
+			saTool, saFn := buildSubagentTool(sa, subProv, defaultSpec,
 				registry.Tools(), parentFuncs, wsSandbox, tracer,
 				cfg.defaultProviderConfig().Kind)
 			mustRegister(registry, saTool, saFn)
@@ -987,6 +1014,7 @@ func setupSession(cfg *config) (*sessionSetup, error) {
 		tracer:      tracer,
 		slashReg:    slashReg,
 		handlers:    handlers,
+		usage:       usage,
 	}
 
 	registry := session.NewInMemoryRegistry()
@@ -998,6 +1026,7 @@ func setupSession(cfg *config) (*sessionSetup, error) {
 	return &sessionSetup{
 		cfg:         cfg,
 		repo:        repo,
+		usage:       usage,
 		registry:    registry,
 		engine:      eng,
 		factory:     factory,
@@ -1040,8 +1069,22 @@ func (s *sessionSetup) attachSession(ctx context.Context, threadID string) (*ses
 	if err != nil {
 		return nil, fmt.Errorf("hydrate thread %s: %w", threadID, err)
 	}
-	if err := validateActiveThread(turns, tip); err != nil {
-		return nil, fmt.Errorf("hydrate thread %s: invalid journal: %w", threadID, err)
+	usageOnly := false
+	if s.usage != nil && len(turns) == 0 && tip == "" {
+		usageOnly, err = s.usage.HasAttempts(threadID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !usageOnly {
+		if err := validateActiveThread(turns, tip); err != nil {
+			return nil, fmt.Errorf("hydrate thread %s: invalid journal: %w", threadID, err)
+		}
+	}
+	if s.usage != nil {
+		if _, err := s.usage.Open(threadID); err != nil {
+			return nil, err
+		}
 	}
 	thread := ledger.NewThread()
 	for _, t := range turns {
@@ -1298,7 +1341,7 @@ func newProvider(name string, pc *ProviderConfig, tracer trace.Tracer, client *h
 		// v0.12; it is supplied per-invocation via models.Spec.Name
 		// (configured on the loop as the default spec).
 		var opts []openai.Option
-		opts = append(opts, openai.WithAPIKey(pc.APIKey))
+		opts = append(opts, openai.WithAPIKey(pc.APIKey), openai.WithAttemptObserver(attemptObserver(name)))
 		if client != nil {
 			opts = append(opts, openai.WithHTTPClient(client))
 		}
@@ -1325,7 +1368,7 @@ func newProvider(name string, pc *ProviderConfig, tracer trace.Tracer, client *h
 		// Spec.MaxOutputTokens and the workshop default is applied at
 		// spec-build time.
 		var opts []anthropic.Option
-		opts = append(opts, anthropic.WithAPIKey(pc.APIKey))
+		opts = append(opts, anthropic.WithAPIKey(pc.APIKey), anthropic.WithAttemptObserver(attemptObserver(name)))
 		if client != nil {
 			opts = append(opts, anthropic.WithHTTPClient(client))
 		}
@@ -1344,7 +1387,7 @@ func newProvider(name string, pc *ProviderConfig, tracer trace.Tracer, client *h
 		if pc.Model == "" {
 			return nil, fmt.Errorf("missing required provider config: model")
 		}
-		opts := []codex.Option{codex.WithOriginator("workshop")}
+		opts := []codex.Option{codex.WithOriginator("workshop"), codex.WithAttemptObserver(attemptObserver(name))}
 		if client != nil {
 			opts = append(opts, codex.WithHTTPClient(client))
 		}

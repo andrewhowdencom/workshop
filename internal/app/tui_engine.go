@@ -63,14 +63,15 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/andrewhowdencom/ore/agent"
-	"github.com/andrewhowdencom/ore/artifact"
 	"github.com/andrewhowdencom/ore/cognitive"
 	"github.com/andrewhowdencom/ore/engine"
 	"github.com/andrewhowdencom/ore/ledger"
@@ -82,9 +83,9 @@ import (
 	"github.com/andrewhowdencom/ore/session"
 	"github.com/andrewhowdencom/ore/x/conduit/tui"
 	slash "github.com/andrewhowdencom/ore/x/slash"
-	"github.com/andrewhowdencom/ore/x/usage"
 
 	"github.com/andrewhowdencom/workshop/internal/resume"
+	"github.com/andrewhowdencom/workshop/internal/threadusage"
 )
 
 // slashHandler is the narrow interface the factory needs from
@@ -130,14 +131,14 @@ type tuiEngineFactory struct {
 	tracer      trace.Tracer
 	slashReg    slash.Registry
 	handlers    slashHandlers
+	usage       *threadusage.Store
 
 	// mu guards pending. Build appends to pending; Close reads and
 	// clears pending. Build calls are concurrent across sessions
 	// (the engine serializes per-session via its mailbox), so mu
 	// is necessary.
-	mu            sync.Mutex
-	pending       []*loop.Step
-	usageHandlers map[string]*usageStatusHandler
+	mu      sync.Mutex
+	pending []*loop.Step
 }
 
 // Build implements agent.Factory. It binds slash handlers to the
@@ -172,7 +173,14 @@ func (f *tuiEngineFactory) Build(sess *session.Session) (*agent.Agent, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: build step options: %w", err)
 	}
-	opts = append(opts, loop.WithHandlers(f.usageHandler(sess)))
+	prov := f.prov
+	if f.usage != nil {
+		journal, err := f.usage.Open(sess.ID())
+		if err != nil {
+			return nil, err
+		}
+		prov = usageProvider{inner: prov, owner: usageOwner{sess, journal, threadusage.Conversation}}
+	}
 
 	// Append the synchronous bridge OnEmit to the stepFactory's
 	// options. The OnEmit forwards every emission to the session's
@@ -213,80 +221,13 @@ func (f *tuiEngineFactory) Build(sess *session.Session) (*agent.Agent, error) {
 	f.mu.Unlock()
 
 	return agent.New(sess.ID(),
-		agent.WithProvider(f.prov),
+		agent.WithProvider(prov),
 		agent.WithSpec(spec),
 		agent.WithPattern(&cognitive.ReAct{}),
 		agent.WithTracer(f.tracer),
 		agent.WithStep(step),
 	), nil
 }
-
-// usageStatusHandler preserves x/usage's accounting while changing its
-// zero-cache policy for Workshop's status bar. The upstream handler deletes
-// zero-valued cache properties; Workshop keeps them as explicit zeroes so users
-// can distinguish a completed request with no cache hit from a stale display.
-type usageStatusHandler struct {
-	inner *usage.Handler
-}
-
-func newUsageStatusHandler() *usageStatusHandler {
-	return &usageStatusHandler{inner: usage.New()}
-}
-
-func (h *usageStatusHandler) Handle(ctx context.Context, art artifact.Artifact, emitter loop.Emitter) error {
-	return h.inner.Handle(ctx, art, cacheStatusEmitter{Emitter: emitter})
-}
-
-type cacheStatusEmitter struct {
-	loop.Emitter
-}
-
-func (e cacheStatusEmitter) Emit(ctx context.Context, event loop.OutputEvent) {
-	properties, ok := event.(loop.PropertiesEvent)
-	if !ok {
-		e.Emitter.Emit(ctx, event)
-		return
-	}
-
-	properties.Operations = append([]loop.PropertyOperation(nil), properties.Operations...)
-	for i := range properties.Operations {
-		op := &properties.Operations[i]
-		if op.Op == loop.PropertyOpDelete && (op.Key == "cache_read" || op.Key == "cache_write") {
-			op.Op = loop.PropertyOpSet
-			op.Value = "0"
-		}
-	}
-	e.Emitter.Emit(ctx, properties)
-}
-
-// usageHandler returns the session-scoped usage accumulator. Steps are rebuilt
-// for every event, but token spending belongs to the conversation, so the
-// handler must outlive those steps. Historical Usage artifacts seed resumed
-// sessions without emitting replay events into the live TUI.
-func (f *tuiEngineFactory) usageHandler(sess *session.Session) *usageStatusHandler {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	if handler := f.usageHandlers[sess.ID()]; handler != nil {
-		return handler
-	}
-
-	handler := newUsageStatusHandler()
-	for _, turn := range sess.Thread().AllTurns() {
-		for _, art := range turn.Artifacts {
-			_ = handler.Handle(context.Background(), art, discardEmitter{})
-		}
-	}
-	if f.usageHandlers == nil {
-		f.usageHandlers = make(map[string]*usageStatusHandler)
-	}
-	f.usageHandlers[sess.ID()] = handler
-	return handler
-}
-
-type discardEmitter struct{}
-
-func (discardEmitter) Emit(context.Context, loop.OutputEvent) {}
 
 // Close drains every pending per-turn step. Each step.Close closes
 // its EventBus/FanOut, releasing the buffered events channel and
@@ -308,7 +249,6 @@ func (f *tuiEngineFactory) Close() {
 	f.mu.Lock()
 	pending := f.pending
 	f.pending = nil
-	f.usageHandlers = nil
 	f.mu.Unlock()
 
 	for _, p := range pending {
@@ -448,6 +388,8 @@ func runTUIEngine(
 	// silently drop every user message. We poll Events() inside
 	// the goroutine and yield via runtime.Gosched until it
 	// returns a non-nil channel.
+	pumpCtx, stopPump := context.WithCancel(ctx)
+	defer stopPump()
 	pumpDone := make(chan struct{})
 	go func() {
 		defer close(pumpDone)
@@ -455,11 +397,24 @@ func runTUIEngine(
 		for events == nil {
 			events = tuiConduit.Events()
 			if events == nil {
+				if pumpCtx.Err() != nil {
+					return
+				}
 				runtime.Gosched()
 			}
 		}
-		for evt := range events {
-			result, err := factory.slashReg.Intercept(ctx, evt, sess, sess.Emitter())
+		for {
+			var evt session.Event
+			var ok bool
+			select {
+			case <-pumpCtx.Done():
+				return
+			case evt, ok = <-events:
+				if !ok {
+					return
+				}
+			}
+			result, err := factory.slashReg.Intercept(pumpCtx, evt, sess, sess.Emitter())
 			if err != nil {
 				// The interceptor converts handler errors into
 				// notices itself; reaching here means the
@@ -516,6 +471,14 @@ func runTUIEngine(
 	// closes).
 	startErr := tuiConduit.Start(ctx)
 
+	// Wait for canceled provider calls to deliver their final observations
+	// before closing the session or its per-turn steps.
+	stopPump()
+	<-pumpDone
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	engineErr := eng.Close(closeCtx)
+
 	// 4. Close the session. This releases every Subscribe-based
 	// channel (the lifecycle goroutine above, and any TUI-side
 	// subscriptions that survived tui.Start's exit), letting both
@@ -529,11 +492,7 @@ func runTUIEngine(
 	// (EventBus/FanOut channels, run goroutines).
 	factory.Close()
 
-	// 6. Drain the pumps. pumpDone closes when t.events is closed
-	// (already happened inside tui.Start) and the for-range exits.
-	// lifecycleDone closes when sess.Close above propagates
-	// through the session's step into the subscription channel.
-	<-pumpDone
+	// 6. Drain the persistence pump after the session closes its subscription.
 	<-lifecycleDone
 
 	// On clean exit, persist this session as the most recent for
@@ -545,12 +504,12 @@ func runTUIEngine(
 	// best-effort: failure is logged but does not change the exit
 	// code, because the user's primary intent (running workshop
 	// in this directory) succeeded.
-	if startErr == nil {
+	if startErr == nil && engineErr == nil {
 		if err := trackResumePointer(workingDir, sess.ID()); err != nil {
 			slog.Warn("write resume pointer failed", "err", err)
 		}
 		fmt.Fprintln(os.Stderr, resume.FormatHint())
 	}
 
-	return startErr
+	return errors.Join(startErr, engineErr)
 }

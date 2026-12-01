@@ -44,6 +44,7 @@ import (
 	"github.com/andrewhowdencom/ore/ledger"
 	"github.com/andrewhowdencom/ore/session"
 	httpc "github.com/andrewhowdencom/ore/x/conduit/http"
+	"github.com/andrewhowdencom/workshop/internal/threadusage"
 )
 
 // sessionBackend adapts the session/registry/repository/engine
@@ -53,6 +54,7 @@ type sessionBackend struct {
 	registry session.Registry
 	repo     ledger.Repository
 	eng      *engine.Engine
+	usage    *threadusage.Store
 }
 
 // newSessionBackend constructs a Backend adapter around the given
@@ -61,8 +63,9 @@ func newSessionBackend(
 	reg session.Registry,
 	repo ledger.Repository,
 	eng *engine.Engine,
+	usage *threadusage.Store,
 ) *sessionBackend {
-	return &sessionBackend{registry: reg, repo: repo, eng: eng}
+	return &sessionBackend{registry: reg, repo: repo, eng: eng, usage: usage}
 }
 
 // Compile-time assertion that *sessionBackend satisfies httpc.Backend.
@@ -96,7 +99,12 @@ func (b *sessionBackend) CreateSession(ctx context.Context, threadID string) (*s
 	}
 	thread.SetCurrentTip(tip)
 
+	journal, err := b.usage.Open(threadID)
+	if err != nil {
+		return nil, err
+	}
 	sess := session.New(threadID, thread)
+	publishUsage(sess, journal)
 	if err := b.registry.Register(sess); err != nil {
 		return nil, fmt.Errorf("register session %s: %w", threadID, err)
 	}

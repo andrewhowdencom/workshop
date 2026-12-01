@@ -37,9 +37,11 @@ The binary lands in `$GOBIN` (default `$(go env GOPATH)/bin`). Add that to your 
 > `$XDG_DATA_HOME/workshop/threads/<uuid>.jsonl` (one entry per line,
 > four transaction types: `add_turn`, `update_tip`, `update_control`,
 > `update_parent`). The previous whole-thread snapshot format
-> (`<uuid>.json`) is no longer written or read. Pre-migration stores
-> are unreadable by the current binary; rebuild from your provider
-> or restore from backup.
+> (`<uuid>.json`) is no longer used for transcript storage. Pre-migration
+> snapshots cannot be resumed by the current binary.
+
+[Thread token accounting](docs/thread-usage.md) explains the separate usage
+ledger, what to back up, and what can be recovered from older records.
 
 ## Usage
 

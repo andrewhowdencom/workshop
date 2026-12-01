@@ -52,9 +52,9 @@ at most eight output tokens. The [native Ollama usage
 fields](https://docs.ollama.com/api/usage) define
 `prompt_eval_cached_count`, but this installed server omitted it, including on
 the native `/api/chat` endpoint. The OpenAI-compatible endpoint also omitted
-`usage.prompt_tokens_details.cached_tokens`. Workshop displayed `↻ 0` because
-the current adapter turns an absent count into zero; that display does **not**
-prove caching was disabled.
+`usage.prompt_tokens_details.cached_tokens`. The version tested displayed
+`↻ 0` for an absent count; that did **not** prove caching was disabled.
+Current Workshop [distinguishes missing counts from reported zero](../thread-usage.md).
 
 | Controlled request | Prompt tokens | Native prompt evaluation | Elapsed time |
 | --- | ---: | ---: | ---: |

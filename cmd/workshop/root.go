@@ -17,6 +17,7 @@ import (
 	"github.com/andrewhowdencom/workshop/internal/app"
 	"github.com/andrewhowdencom/workshop/internal/resume"
 	"github.com/andrewhowdencom/workshop/internal/telemetry"
+	"github.com/andrewhowdencom/workshop/internal/threadusage"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/term"
@@ -318,23 +319,27 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("open thread store: %w", err)
 		}
-		turns, _, err := repo.HydrateThread(context.Background(), resolved)
-		if err != nil || len(turns) == 0 {
+		turns, _, err := repo.HydrateThread(ctx, resolved)
+		if err != nil {
+			return fmt.Errorf("verify thread %s: %w", resolved, err)
+		}
+		hasAttempts, err := threadusage.NewStore(storeDir).HasAttempts(resolved)
+		if err != nil {
+			return fmt.Errorf("verify usage for thread %s: %w", resolved, err)
+		}
+		if len(turns) == 0 && !hasAttempts {
 			pointerDir, dirErr := resume.PointerDir()
 			if dirErr != nil {
 				return fmt.Errorf("locate resume pointer dir: %w", dirErr)
 			}
 			pointerPath := filepath.Join(pointerDir, resume.HashCwd(cwd))
-			if err != nil || len(turns) == 0 {
-				return fmt.Errorf(
-					"pointer file points to missing thread %s\n"+
-						"The pointer file at %s references this session, but the thread file is missing.\n"+
-						"Use --thread <uuid> to resume a different session, or clear the broken pointer:\n"+
-						"  rm %s",
-					resolved, pointerPath, pointerPath,
-				)
-			}
-			return fmt.Errorf("verify thread %s: %w", resolved, err)
+			return fmt.Errorf(
+				"pointer file points to missing thread %s\n"+
+					"The pointer file at %s references this session, but the thread file is missing.\n"+
+					"Use --thread <uuid> to resume a different session, or clear the broken pointer:\n"+
+					"  rm %s",
+				resolved, pointerPath, pointerPath,
+			)
 		}
 		threadID = resolved
 	}
