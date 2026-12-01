@@ -34,8 +34,8 @@ github.com/andrewhowdencom/ore/x/llmbytes v0.1.3 h1:4gE+sKw1MVPggEWl9FL/ALM4Q/5t
 github.com/andrewhowdencom/ore/x/llmbytes v0.1.3/go.mod h1:nMJ5yZeULx5KtZU6nS5LllKzPq2ARoJPFxVm93xdei4=
 github.com/andrewhowdencom/ore/x/provider/anthropic v0.2.7 h1:CqVX1U6OwY/uXzb8HFX0YzqyuyCtNIkk5O4PwYEDWz8=
 github.com/andrewhowdencom/ore/x/provider/anthropic v0.2.7/go.mod h1:9zTlT/TwaCsTKYCzO9J72KJe2KN8Jagsj/8WAYr4ff0=
-github.com/andrewhowdencom/ore/x/provider/codex v0.1.2 h1:UOuh46nng6UTrWbNZ2+NlZR+dyCLcTXJlJp/Bej3DE4=
-github.com/andrewhowdencom/ore/x/provider/codex v0.1.2/go.mod h1:IadTgDwoRlmj3s13cMliBSZg214yO0qLjJO/LdwV8Xs=
+github.com/andrewhowdencom/ore/x/provider/codex v0.1.3 h1:kXnCLDfhMsXGSbdv5yhSAzisI5Qykbz1DmmhBWd0Wd0=
+github.com/andrewhowdencom/ore/x/provider/codex v0.1.3/go.mod h1:rObZBjf0BtL9JtJ7E2ye0QKGO4YOBHLbpo+hGU/vosI=
 github.com/andrewhowdencom/ore/x/provider/openai v0.6.8 h1:0ELKkCch3nOHNoQqCqOWDBixlwGgVRifFMGhUKwDw2o=
 github.com/andrewhowdencom/ore/x/provider/openai v0.6.8/go.mod h1:zc3aY6M48iyOctwFJ867paHN+H8C68w/Tj7T8a/5cMQ=
 github.com/andrewhowdencom/ore/x/provider/retry v0.0.4 h1:GhalAjfHV1iJ1myvhaBzuOqpGafuZX/A/yWQD3ChYNU=
@@ -60,8 +60,8 @@ github.com/andrewhowdencom/ore/x/wire/anthropic v0.2.5 h1:4YcQRTWAXbnAH++9zv/YT1
 github.com/andrewhowdencom/ore/x/wire/anthropic v0.2.5/go.mod h1:lQ1QUiJRms68b8heXClPjDproJn4IrpCJ8/+YCX6/ss=
 github.com/andrewhowdencom/ore/x/wire/openai/chatcompletions v0.1.2 h1:mcn06kDP9Umv2OWPJZjRmD2CoF+56QRBG/yMRPC/m3Q=
 github.com/andrewhowdencom/ore/x/wire/openai/chatcompletions v0.1.2/go.mod h1:MN98xdK8lRkjcLVFdQNXRTUEM205RNG/bZSbBJYj5WQ=
-github.com/andrewhowdencom/ore/x/wire/openai/responses v0.1.2 h1:PkLmjA4jsWKWcubyE6ARynh3B9UknCqrGymttDtllKE=
-github.com/andrewhowdencom/ore/x/wire/openai/responses v0.1.2/go.mod h1:JpKaF3Rqz7N93Cb3DB7HOC+imMyhTHqYY5ZMcykwZY8=
+github.com/andrewhowdencom/ore/x/wire/openai/responses v0.1.3 h1:GWE5zybALLLmYTnm/e1D+ou0je/SRl2xf1xkHFS43fU=
+github.com/andrewhowdencom/ore/x/wire/openai/responses v0.1.3/go.mod h1:JpKaF3Rqz7N93Cb3DB7HOC+imMyhTHqYY5ZMcykwZY8=
 github.com/andrewhowdencom/stdlib v0.0.0-20260924074001-3173b376437d h1:iVhSO1nV4EKZ/0th0xeKEuezNCWah7c6xT+aSVgdeks=
 github.com/andrewhowdencom/stdlib v0.0.0-20260924074001-3173b376437d/go.mod h1:p57zTv4CBlWB535+ItxJrzDQuCU2R5e160egGOk+aLw=
 github.com/anthropics/anthropic-sdk-go v1.72.0 h1:T0qQWWfygiL24lqEQaffRXCvEeno3yiv/mFzUdY1E88=
